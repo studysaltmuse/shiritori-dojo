@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>しりとり道場 — Shiritori Dojo</title>
+<meta name="description" content="CPUと対戦するしりとり道場。使った言葉が語彙コレクションに集まり、称号と自己ベストが伸びていきます。">
+<meta name="theme-color" content="#f4ecd9">
+<meta name="color-scheme" content="light">
+<style>
+:root{
+  --paper:#f4ecd9; --paper2:#efe3c8; --surface:#fbf6e9; --ink:#2b2620; --muted:#655842;
+  --shu:#b83a26; --shu-dark:#8f2c1c; --ai:#274b63; --ai-soft:#dce7ec; --koke:#55663a;
+  --line:#d8c9a6; --gold:#8a6414; --radius:16px;
+  --shadow:0 1px 2px rgba(80,60,20,.10),0 10px 28px rgba(80,60,20,.12);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;line-height:1.65;
+  background-image:radial-gradient(rgba(120,95,40,.07) 1px,transparent 1px);background-size:22px 22px}
+h1,h2,.serif{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
+button,input{font:inherit}
+button{min-height:44px;cursor:pointer;border-radius:12px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);padding:8px 16px;touch-action:manipulation;
+  transition:background-color .15s ease,transform .1s ease}
+button:hover{background:var(--paper2)}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--ai);outline-offset:2px}
+.primary{background:var(--shu);border-color:var(--shu-dark);color:#fff;font-weight:700}
+.primary:hover{background:var(--shu-dark)}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 56px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 20px;margin:12px 0 18px}
+h1{font-size:clamp(30px,5vw,44px);margin:0;letter-spacing:.04em}
+h1 .en{display:block;font-size:13px;letter-spacing:.32em;color:var(--muted);font-family:inherit}
+.lede{margin:0;color:var(--muted);max-width:56ch}
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:18px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.panel h2{margin:0 0 10px;font-size:19px}
+.controls{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:14px}
+.controls label{font-size:14px;color:var(--muted);display:inline-flex;gap:8px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent}
+.seg button[aria-pressed="true"]{background:var(--ai);color:#fff;font-weight:700}
+.status{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--muted);margin-bottom:12px}
+.status b{color:var(--ink);font-variant-numeric:tabular-nums}
+.timerbar{height:8px;border-radius:99px;background:var(--paper2);overflow:hidden;margin-bottom:14px}
+.timerbar i{display:block;height:100%;background:var(--koke);border-radius:99px;transition:width .25s linear}
+.timerbar i.low{background:var(--shu)}
+.scroll{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fdf9ee,#f8efdb);
+  max-height:380px;overflow-y:auto;padding:14px 16px;scroll-behavior:smooth}
+.chain{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.chain li{display:flex;align-items:baseline;gap:10px;font-size:20px;flex-wrap:wrap}
+.chain .who{font-size:11px;letter-spacing:.08em;border-radius:99px;padding:1px 8px;flex:none;transform:translateY(-3px)}
+.chain .you .who{background:var(--shu);color:#fff}
+.chain .cpu .who{background:var(--ai);color:#fff}
+.chain .word{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;letter-spacing:.06em}
+.chain .word .head{color:var(--shu);font-weight:700}
+.chain .word .tail{color:var(--ai);font-weight:700}
+.chain .cat{font-size:12px;color:var(--muted)}
+.chain .pts{margin-left:auto;font-size:13px;color:var(--gold);font-variant-numeric:tabular-nums}
+.empty{color:var(--muted);text-align:center;padding:28px 0;margin:0}
+.next{display:flex;align-items:center;gap:14px;margin:16px 0 10px}
+.seal{width:64px;height:64px;flex:none;border-radius:12px;background:var(--shu);color:#fff;
+  display:grid;place-items:center;font-size:34px;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+  box-shadow:var(--shadow);transform:rotate(-3deg)}
+.next p{margin:0;color:var(--muted);font-size:14px}
+.next p b{color:var(--ink);font-size:17px}
+form{display:flex;gap:8px}
+form input{flex:1;min-width:0;min-height:52px;font-size:20px;padding:8px 14px;border:2px solid var(--line);
+  border-radius:12px;background:#fff;letter-spacing:.08em;color:var(--ink)}
+form input:focus{border-color:var(--ai);outline:none;box-shadow:0 0 0 3px var(--ai-soft)}
+.sr{position:absolute;left:-9999px}
+.msg{min-height:1.7em;margin:10px 2px 0;font-size:15px}
+.msg.err{color:var(--shu-dark);font-weight:700}
+.msg.good{color:var(--koke);font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.hint{font-size:13px;color:var(--muted)}
+.title-rank{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.rank-seal{width:52px;height:52px;border-radius:50%;border:2px solid var(--gold);color:var(--gold);
+  display:grid;place-items:center;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:20px;flex:none;background:#fff8e6}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.stat{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.stat .n{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .c{font-size:12px;color:var(--muted)}
+.cats{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.cats li{display:flex;align-items:center;gap:8px}
+.cats .bar{flex:1;height:8px;background:var(--paper2);border-radius:99px;overflow:hidden}
+.cats .bar i{display:block;height:100%;background:var(--ai)}
+.cats .num{font-variant-numeric:tabular-nums;color:var(--muted);min-width:3.4em;text-align:right}
+.shelf{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow-y:auto}
+.shelf span{background:#fff;border:1px solid var(--line);border-radius:99px;padding:2px 11px;font-size:14px}
+.shelf span.new{border-color:var(--shu);color:var(--shu-dark);font-weight:700}
+footer{margin-top:26px;color:var(--muted);font-size:13px;text-align:center}
+footer a{color:var(--ai)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:var(--ink);color:#fff;
+  padding:10px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;z-index:9;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:860px){.grid{grid-template-columns:1fr}.scroll{max-height:300px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}.seal{transform:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1><span class="en">SHIRITORI DOJO</span>しりとり道場</h1>
+  <p class="lede">道場の相手（CPU）と、言葉の尻を取り合う一対一。あなたが置いた言葉は語彙の棚に集まり、珍しい音で終わるほど点が伸びます。「ん」で終われば負けです。</p>
+</header>
+
+<div class="grid">
+<section class="panel" aria-labelledby="board-h">
+  <h2 id="board-h" class="serif">対局盤</h2>
+  <div class="controls">
+    <span class="hint">相手の強さ</span>
+    <span class="seg" role="group" aria-label="相手の強さ">
+      <button type="button" data-diff="easy" aria-pressed="false">やさしい</button>
+      <button type="button" data-diff="normal" aria-pressed="true">ふつう</button>
+      <button type="button" data-diff="hard" aria-pressed="false">つよい</button>
+    </span>
+    <label><input type="checkbox" id="relax"> のんびり（時間制限なし）</label>
+    <button type="button" id="newGame" class="primary">新しい対局</button>
+  </div>
+  <div class="status">
+    <span>連鎖 <b id="stChain">0</b> 語</span>
+    <span>得点 <b id="stScore">0</b></span>
+    <span>残り <b id="stTime">45</b> 秒</span>
+    <span id="stTurn">対局前です</span>
+  </div>
+  <div class="timerbar" aria-hidden="true"><i id="timerFill" style="width:100%"></i></div>
+
+  <div class="scroll" id="scrollBox">
+    <ol class="chain" id="chain"></ol>
+    <p class="empty" id="emptyMsg">「新しい対局」を押すと、相手が最初の一語を置きます。</p>
+  </div>
+
+  <div class="next">
+    <div class="seal" id="nextKana" aria-hidden="true">し</div>
+    <p id="nextText">新しい対局を始めると、ここに次の音が出ます。</p>
+  </div>
+  <form id="answerForm">
+    <label class="sr" for="answer">あなたの言葉（ひらがな）</label>
+    <input id="answer" type="text" autocomplete="off" placeholder="ひらがなで入力（例：しんぶんし）" maxlength="24" disabled>
+    <button type="submit" class="primary" id="submitBtn" disabled>置く</button>
+  </form>
+  <p class="msg" id="msg" aria-live="polite"></p>
+  <div class="row">
+    <button type="button" id="hintBtn" disabled>ヒント（候補を1語見る・-30点）</button>
+    <button type="button" id="giveUpBtn" disabled>参りました</button>
+    <button type="button" id="copyBtn">対局をコピー</button>
+  </div>
+  <p class="hint">ルール: 前の言葉の最後の音から始める／同じ言葉は一度だけ／小さい「ゃ・ゅ・ょ・っ」は大きい音として扱います／長音「ー」は前の母音でつなぎます。道場の辞書にない言葉も置けます（棚では「その他」）。</p>
+</section>
+
+<aside class="panel" aria-labelledby="record-h">
+  <h2 id="record-h" class="serif">稽古の記録</h2>
+  <div class="title-rank">
+    <div class="rank-seal" id="rankSeal">門</div>
+    <div><div class="serif" id="rankName" style="font-size:19px">門下生</div>
+    <div class="hint" id="rankNext">棚に10語集めると「言葉集め」</div></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="n" id="bestScore">0</div><div class="c">自己ベスト（得点）</div></div>
+    <div class="stat"><div class="n" id="bestChain">0</div><div class="c">最長連鎖（語）</div></div>
+    <div class="stat"><div class="n" id="wins">0</div><div class="c">勝ち</div></div>
+    <div class="stat"><div class="n" id="shelfCount">0</div><div class="c">棚の語彙</div></div>
+  </div>
+  <h2 class="serif" style="font-size:16px">棚の内訳</h2>
+  <ul class="cats" id="cats"></ul>
+  <h2 class="serif" style="font-size:16px">語彙の棚 <span class="hint">（あなたが置いた言葉）</span></h2>
+  <div class="shelf" id="shelf"></div>
+  <div class="row"><button type="button" id="resetBtn">記録を消す</button></div>
+</aside>
+</div>
+
+<footer>Museの工房 — <a href="https://studysaltmuse.github.io/">工房ハブへ戻る</a></footer>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+/* 道場の辞書: 分類ごとに実在の言葉だけを収める */
+const DICT = {
+"生き物":"あひる あゆ あり いか いぬ いのしし いるか いわし うぐいす うさぎ うし うずら うなぎ うに うま えい えび おたまじゃくし かえる かたつむり かっこう かに かば かまきり かめ かも かもめ からす がちょう きつね きりん きんぎょ ぎんぎつね くじら くま ぐんかんどり けむし げじげじ こい ことり ごりら さかな さる しか しまりす しゃこ じゃこうねこ すずめ せみ ぞう たい たこ たぬき だちょう ちょう つばめ てんとうむし とかげ とんぼ なまこ にわとり ぬーとりあ ねこ ねずみ のらねこ はち はと はむすたー ばった ぱんだ ひつじ ひよこ びーばー ふくろう ぶた へび ぺんぎん ぼら ぽにー ほたる まぐろ みみず むかで めだか もぐら やぎ やもり ゆりかもめ らくだ りす るりびたき れっさーぱんだ ろば わに わし ざりがに",
+"食べ物":"あいす あずき あめだま あんず いちご いも うどん うめぼし うり えだまめ おかし おかゆ おこめ おすし おせち おそば おちゃ おにぎり おべんとう おむすび おもち おやつ おゆ かき かぼちゃ からあげ かれー きなこ きび ぎゅうにゅう くだもの くり けいき こむぎ こめ さくらんぼ さとう さつまいも さんま しいたけ しそ しらす すいか すし すもも せんべい そば そらまめ たいやき たけのこ たまご たらこ ちーず ちくわ つけもの てんぷら とうふ とうもろこし とまと なし なっとう なす にんじん にんにく ねぎ のり はくさい はちみつ ばなな はむ ぱん ひじき びわ ぶどう ぶり ほうれんそう ほたて まいたけ まめ みかん みそ みたらし むぎ めろん もち もも やきいも やきそば ゆず ようかん らっきょう りんご れもん ろーるぱん わかめ わらびもち ばんごはん らーめん",
+"自然":"あおぞら あきかぜ あさがお あさひ あじさい あめ いけ いし いちょう いね いばら いわ うみ えだ おか かぜ かみなり かわ きく きり くさ くも けし こおり こけ さくら さざなみ しばふ しも すな すみれ せせらぎ そら たき たけ たに ちきゅう つき つち つゆ てんき とうげ なぎさ なみ にじ ぬま のはら はな はやし はる ひかり ひまわり ふゆ へいや ほし まつ もみじ やま やなぎ ゆき ゆうひ よる らん りく れんげ るり ろうばい わかば たいよう つらら",
+"道具":"あみ あるばむ いす いと いろえんぴつ うきわ うす うちわ うつわ うわぎ えんぴつ えのぐ おの おりがみ おるがん おわん かかし かぎ かご かさ かざぐるま かたな かばん かびん かま かみ かん きかい きぬ きね くし くつ くつした くわ けいと けんだま こま こたつ さいふ さじ ざぶとん しおり じしゃく じてんしゃ すず すりこぎ せっけん そろばん たいこ たすき たわし ちゃわん ちりとり つえ つくえ てがみ てぶくろ てんと でんしゃ とけい とびら なべ にんぎょう ぬいぐるみ ねじ のこぎり はさみ はし はた ばけつ はこ はぶらし ぱそこん ひこうき ひも びん ふうせん ふくろ ふで ぶらんこ へら ほうき ぼうし ほん まくら まど みしん むしめがね めがね やかん やすり ゆのみ ようふく らっぱ らんどせる りぼん るーぺ るつぼ るーれっと れいぞうこ ろうそく わごむ わら くるま ばす ふね",
+"場所":"いえ いなか いりぐち えき えんがわ おうち おきなわ おしろ おてら おふろ おみせ おんせん かいがん かど きし きた くに くら こや さか さと しま しろ すなはま せかい そと たいいくかん たんぼ ちか てら でぐち とうきょう としょかん とち なか にわ ねぐら のうじょう はたけ はま ばしょ ひろば へや ほてる まち みち みなと むら めいしょ やしろ ゆうえんち よこはま りょかん れすとらん るすばん ろじ わかやま らーめんや",
+"その他":"あい あかり あくび あそび あんしん いかり いき うた うんどう えがお えいが おと おどり おまつり おもいで おんがく かいもの かぞく かたち かつどう かなしみ かんがえ きおく きぼう きもち くうき くじ けしき けんか げんき ことば こえ こころ さいご さくひん さんぽ しあわせ しごと しぜん しつもん しゃしん しゅくだい しゅみ じかん じゆう すがた せんせい そうじ たから たび ちから ちしき つながり てあらい ともだち なつやすみ なまえ にほんご ねがい のぞみ はなし はやさ ひみつ ひるやすみ ふうけい へんじ ほうこく まいにち みらい むかし めあて もくひょう やくそく やさしさ ゆうき ゆめ よあけ よろこび らくがき りゆう れんしゅう わらい わすれもの"
+};
+const WORD_CAT = new Map();
+for (const [cat, list] of Object.entries(DICT))
+  for (const w of list.split(" ")) if (!WORD_CAT.has(w)) WORD_CAT.set(w, cat);
+const WORDS = [...WORD_CAT.keys()];
+
+/* 音の正規化: 小さい文字→大きい、長音→母音 */
+const SMALL = {"ぁ":"あ","ぃ":"い","ぅ":"う","ぇ":"え","ぉ":"お","ゃ":"や","ゅ":"ゆ","ょ":"よ","っ":"つ","ゎ":"わ"};
+const VOWEL = {};
+for (const [v, row] of Object.entries({あ:"あかさたなはまやらわがざだばぱ",い:"いきしちにひみりぎじぢびぴ",う:"うくすつぬふむゆるぐずづぶぷ",え:"えけせてねへめれげぜでべぺ",お:"おこそとのほもよろをごぞどぼぽ"}))
+  for (const ch of row) VOWEL[ch] = v;
+function normKana(ch){ return SMALL[ch] || ch; }
+function headKana(word){ return normKana(word[0]); }
+function tailKana(word){
+  let last = word[word.length - 1];
+  if (last === "ー") {
+    const prev = normKana(word[word.length - 2] || "");
+    return VOWEL[prev] || prev;
+  }
+  return normKana(last);
+}
+function toHiragana(s){
+  return s.trim().replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+const byHead = new Map();
+for (const w of WORDS) {
+  const h = headKana(w);
+  if (!byHead.has(h)) byHead.set(h, []);
+  byHead.get(h).push(w);
+}
+function optionsFrom(kana, used){
+  return (byHead.get(kana) || []).filter(w => !used.has(w) && tailKana(w) !== "ん");
+}
+/* 珍しい終わり方ほど高得点: 次の候補が少ない音にボーナス */
+function scoreFor(word, used){
+  const opts = optionsFrom(tailKana(word), new Set([...used, word])).length;
+  const rarity = opts === 0 ? 120 : opts <= 2 ? 70 : opts <= 5 ? 45 : opts <= 10 ? 25 : 10;
+  return word.length * 10 + rarity;
+}
+function cpuPick(kana, used, diff){
+  const cands = optionsFrom(kana, used);
+  if (!cands.length) return null;
+  const scored = cands.map(w => {
+    const next = optionsFrom(tailKana(w), new Set([...used, w])).length;
+    return { w, next };
+  });
+  let pool;
+  if (diff === "easy") pool = scored.filter(s => s.next >= 6);
+  else if (diff === "hard") pool = scored.filter(s => s.next <= 4);
+  else pool = scored.filter(s => s.next >= 3 && s.next <= 9);
+  if (!pool.length) pool = scored;
+  return pool[Math.floor(Math.random() * pool.length)].w;
+}
+
+const $ = id => document.getElementById(id);
+const KEY = "shiritori-dojo-v1";
+let save = load();
+function load(){
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (!raw || typeof raw !== "object") throw 0;
+    const shelf = Array.isArray(raw.shelf) ? [...new Set(raw.shelf.filter(w => typeof w === "string" && /^[ぁ-んー]{2,24}$/.test(w)))] : [];
+    const num = v => Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+    return { shelf, bestScore: num(raw.bestScore), bestChain: num(raw.bestChain), wins: num(raw.wins),
+             diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true };
+  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false }; }
+}
+function persist(){
+  try { localStorage.setItem(KEY, JSON.stringify(save)); }
+  catch { toast("記録を保存できませんでした（容量不足かもしれません）"); }
+}
+let toastTimer;
+function toast(text){
+  const t = $("toast"); t.textContent = text; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+const RANKS = [[0,"門","門下生"],[10,"集","言葉集め"],[25,"棚","語彙の棚持ち"],[50,"匠","言葉の匠"],[100,"師","しりとり師範"],[180,"殿","殿堂入り"]];
+function renderRecord(newWord){
+  const n = save.shelf.length;
+  let rank = RANKS[0], next = null;
+  for (const r of RANKS) { if (n >= r[0]) rank = r; else { next = r; break; } }
+  $("rankSeal").textContent = rank[1];
+  $("rankName").textContent = rank[2];
+  $("rankNext").textContent = next ? `棚に${next[0]}語集めると「${next[2]}」（あと${next[0]-n}語）` : "最高位に到達しています";
+  $("bestScore").textContent = save.bestScore;
+  $("bestChain").textContent = save.bestChain;
+  $("wins").textContent = save.wins;
+  $("shelfCount").textContent = n;
+  const counts = {};
+  for (const w of save.shelf) { const c = WORD_CAT.get(w) || "その他"; counts[c] = (counts[c] || 0) + 1; }
+  $("cats").innerHTML = Object.keys(DICT).map(c => {
+    const v = counts[c] || 0, pct = n ? Math.round(v / n * 100) : 0;
+    return `<li><span style="min-width:3.4em">${c}</span><span class="bar"><i style="width:${pct}%"></i></span><span class="num">${v}語</span></li>`;
+  }).join("");
+  $("shelf").innerHTML = n
+    ? save.shelf.map(w => `<span class="${w === newWord ? "new" : ""}">${w}</span>`).join("")
+    : `<span class="hint">まだ空です。対局で言葉を置くと集まります。</span>`;
+}
+
+/* 対局 */
+let game = null; // {used:Set, chain:[{who,word,pts}], score, need, over, deadline, timerId}
+const TURN_SEC = 45;
+function setMsg(text, cls){ const m = $("msg"); m.textContent = text; m.className = "msg " + (cls || ""); }
+function renderChain(){
+  $("chain").innerHTML = game.chain.map(e => {
+    const w = e.word;
+    const shown = w.length > 1
+      ? `<span class="head">${w[0]}</span>${w.slice(1, -1)}<span class="tail">${w[w.length-1]}</span>` : w;
+    return `<li class="${e.who}"><span class="who">${e.who === "you" ? "あなた" : "相手"}</span>
+      <span class="word">${shown}</span><span class="cat">${WORD_CAT.get(w) || "その他"}</span>
+      ${e.pts ? `<span class="pts">+${e.pts}</span>` : ""}</li>`;
+  }).join("");
+  $("emptyMsg").style.display = game.chain.length ? "none" : "";
+  $("stChain").textContent = game.chain.length;
+  $("stScore").textContent = game.score;
+  const box = $("scrollBox"); box.scrollTop = box.scrollHeight;
+}
+function setNeed(kana){
+  game.need = kana;
+  $("nextKana").textContent = kana;
+  $("nextText").innerHTML = `次は <b>「${kana}」</b> から始まる言葉です。`;
+}
+function startTimer(){
+  stopTimer();
+  if (save.relax) { $("stTime").textContent = "∞"; $("timerFill").style.width = "100%"; $("timerFill").className = ""; return; }
+  game.deadline = Date.now() + TURN_SEC * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((game.deadline - Date.now()) / 1000));
+    $("stTime").textContent = left;
+    const fill = $("timerFill");
+    fill.style.width = (left / TURN_SEC * 100) + "%";
+    fill.className = left <= 10 ? "low" : "";
+    if (left <= 0) { endGame(false, "時間切れです。相手の勝ち。"); }
+  };
+  tick();
+  game.timerId = setInterval(tick, 250);
+}
+function stopTimer(){ if (game && game.timerId) { clearInterval(game.timerId); game.timerId = null; } }
+function setPlaying(on){
+  $("answer").disabled = !on; $("submitBtn").disabled = !on;
+  $("hintBtn").disabled = !on; $("giveUpBtn").disabled = !on;
+  $("stTurn").textContent = on ? "あなたの番です" : (game && game.over ? "対局終了" : "対局前です");
+}
+function newGame(){
+  stopTimer();
+  game = { used: new Set(), chain: [], score: 0, need: "し", over: false, timerId: null, deadline: 0 };
+  const starters = WORDS.filter(w => optionsFrom(tailKana(w), new Set([w])).length >= 8);
+  const first = starters[Math.floor(Math.random() * starters.length)];
+  game.used.add(first);
+  game.chain.push({ who: "cpu", word: first, pts: 0 });
+  renderChain();
+  setNeed(tailKana(first));
+  setMsg(`相手は「${first}」。「${game.need}」からどうぞ。`);
+  setPlaying(true);
+  startTimer();
+  $("answer").value = ""; $("answer").focus();
+}
+function endGame(won, text){
+  if (!game || game.over) return;
+  game.over = true;
+  stopTimer();
+  setPlaying(false);
+  if (won) save.wins++;
+  save.bestScore = Math.max(save.bestScore, game.score);
+  save.bestChain = Math.max(save.bestChain, game.chain.length);
+  persist(); renderRecord();
+  setMsg(`${text} 連鎖${game.chain.length}語・得点${game.score}。${game.score >= save.bestScore && game.score > 0 ? "自己ベストです。" : ""}`, won ? "good" : "err");
+}
+function cpuTurn(){
+  const pick = cpuPick(game.need, game.used, save.diff);
+  if (!pick) { endGame(true, "相手が言葉に詰まりました。あなたの勝ちです。"); return; }
+  game.used.add(pick);
+  game.chain.push({ who: "cpu", word: pick, pts: 0 });
+  renderChain();
+  setNeed(tailKana(pick));
+  setMsg(`相手は「${pick}」。次は「${game.need}」から。`);
+  startTimer();
+  $("answer").focus();
+}
+$("answerForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  if (!game || game.over) return;
+  const word = toHiragana($("answer").value);
+  if (!/^[ぁ-んー]{2,24}$/.test(word)) { setMsg("ひらがな2文字以上で入力してください。", "err"); return; }
+  if (headKana(word) !== game.need) { setMsg(`「${game.need}」から始まる言葉にしてください（いまは「${headKana(word)}」）。`, "err"); return; }
+  if (game.used.has(word)) { setMsg(`「${word}」はもう使われています。別の言葉をどうぞ。`, "err"); return; }
+  const pts = tailKana(word) === "ん" ? word.length * 10 : scoreFor(word, game.used);
+  game.used.add(word);
+  game.score += pts;
+  game.chain.push({ who: "you", word, pts });
+  const isNew = !save.shelf.includes(word);
+  if (isNew) { save.shelf.push(word); persist(); }
+  renderChain(); renderRecord(isNew ? word : null);
+  $("answer").value = "";
+  if (tailKana(word) === "ん") { endGame(false, `「${word}」は「ん」で終わりました。`); return; }
+  setNeed(tailKana(word));
+  setMsg(isNew ? `「${word}」+${pts}点。棚に新しい言葉が加わりました。` : `「${word}」+${pts}点。`, "good");
+  stopTimer();
+  setTimeout(() => { if (game && !game.over) cpuTurn(); }, 450);
+});
+$("newGame").addEventListener("click", newGame);
+$("giveUpBtn").addEventListener("click", () => endGame(false, "参りました、で対局を終えました。"));
+$("hintBtn").addEventListener("click", () => {
+  if (!game || game.over) return;
+  const cands = optionsFrom(game.need, game.used);
+  if (!cands.length) { setMsg("道場の辞書には候補がありません。辞書にない言葉で切り抜けてください。", "err"); return; }
+  const w = cands[Math.floor(Math.random() * cands.length)];
+  game.score = Math.max(0, game.score - 30);
+  renderChain();
+  setMsg(`ヒント: たとえば「${w}」（-30点）。そのまま使っても、別の言葉でも構いません。`);
+  $("answer").focus();
+});
+$("copyBtn").addEventListener("click", async () => {
+  if (!game || !game.chain.length) { toast("まだ対局がありません"); return; }
+  const text = `しりとり道場 連鎖${game.chain.length}語・得点${game.score}\n` +
+    game.chain.map(e => `${e.who === "you" ? "あなた" : "相手"}: ${e.word}`).join(" → ") +
+    `\nhttps://studysaltmuse.github.io/shiritori-dojo/`;
+  try { await navigator.clipboard.writeText(text); toast("対局をコピーしました"); }
+  catch { toast("コピーできませんでした"); }
+});
+for (const btn of document.querySelectorAll("[data-diff]")) {
+  btn.setAttribute("aria-pressed", String(btn.dataset.diff === save.diff));
+  btn.addEventListener("click", () => {
+    save.diff = btn.dataset.diff; persist();
+    for (const b of document.querySelectorAll("[data-diff]")) b.setAttribute("aria-pressed", String(b === btn));
+    toast(`相手の強さを「${btn.textContent}」にしました（次の相手の手から）`);
+  });
+}
+$("relax").checked = save.relax;
+$("relax").addEventListener("change", e => {
+  save.relax = e.target.checked; persist();
+  if (game && !game.over) startTimer();
+});
+$("resetBtn").addEventListener("click", () => {
+  if (!confirm("語彙の棚と記録をすべて消しますか？")) return;
+  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax };
+  persist(); renderRecord(); toast("記録を消しました");
+});
+renderRecord();
+</script>
+</body>
+</html>
