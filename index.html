@@ -119,7 +119,9 @@ footer a{color:var(--ai)}
     </span>
     <label><input type="checkbox" id="relax"> のんびり（時間制限なし）</label>
     <button type="button" id="newGame" class="primary">新しい対局</button>
+    <button type="button" id="dailyBtn">今日のお題</button>
   </div>
+  <p class="hint" id="dailyInfo" style="margin:0 0 10px"></p>
   <div class="status">
     <span>連鎖 <b id="stChain">0</b> 語</span>
     <span>得点 <b id="stScore">0</b></span>
@@ -163,6 +165,8 @@ footer a{color:var(--ai)}
     <div class="stat"><div class="n" id="bestChain">0</div><div class="c">最長連鎖（語）</div></div>
     <div class="stat"><div class="n" id="wins">0</div><div class="c">勝ち</div></div>
     <div class="stat"><div class="n" id="shelfCount">0</div><div class="c">棚の語彙</div></div>
+    <div class="stat"><div class="n" id="dailyStreak">0</div><div class="c">お題の連続日数</div></div>
+    <div class="stat"><div class="n" id="dailyToday" style="font-size:16px;padding-top:5px">未挑戦</div><div class="c">今日のお題</div></div>
   </div>
   <h2 class="serif" style="font-size:16px">棚の内訳</h2>
   <ul class="cats" id="cats"></ul>
@@ -240,6 +244,29 @@ function cpuPick(kana, used, diff){
   return pool[Math.floor(Math.random() * pool.length)].w;
 }
 
+/* 今日のお題: 日付シードで全員同じ開始語 */
+function todayKey(d){ d = d || new Date();
+  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); }
+function shiftKey(key, days){
+  const [y,m,dd] = key.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m-1, dd + days));
+  return d.getUTCFullYear() + "-" + String(d.getUTCMonth()+1).padStart(2,"0") + "-" + String(d.getUTCDate()).padStart(2,"0"); }
+function seededRand(seedStr){
+  let h = 2166136261;
+  for (const ch of seedStr) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13;
+    h = Math.imul(h, 3266489917); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+}
+function startersList(){ return WORDS.filter(w => optionsFrom(tailKana(w), new Set([w])).length >= 8); }
+function dailyStarter(key){
+  const st = startersList();
+  return st[Math.floor(seededRand("shiritori-" + key)() * st.length)];
+}
+function nextStreak(lastKey, streak, key){
+  if (lastKey === key) return streak;
+  return lastKey === shiftKey(key, -1) ? streak + 1 : 1;
+}
+
 const $ = id => document.getElementById(id);
 const KEY = "shiritori-dojo-v1";
 let save = load();
@@ -249,9 +276,15 @@ function load(){
     if (!raw || typeof raw !== "object") throw 0;
     const shelf = Array.isArray(raw.shelf) ? [...new Set(raw.shelf.filter(w => typeof w === "string" && /^[ぁ-んー]{2,24}$/.test(w)))] : [];
     const num = v => Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+    const d = (raw.daily && typeof raw.daily === "object") ? raw.daily : {};
+    const dateOk = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "";
+    const daily = { last: dateOk(d.last), streak: num(d.streak), total: num(d.total),
+      todayDate: dateOk(d.todayDate), todayWon: d.todayWon === true ? true : d.todayWon === false ? false : null,
+      todayChain: num(d.todayChain), todayScore: num(d.todayScore) };
     return { shelf, bestScore: num(raw.bestScore), bestChain: num(raw.bestChain), wins: num(raw.wins),
-             diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true };
-  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false }; }
+             diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true, daily };
+  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false,
+             daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } }; }
 }
 function persist(){
   try { localStorage.setItem(KEY, JSON.stringify(save)); }
@@ -281,9 +314,20 @@ function renderRecord(newWord){
     const v = counts[c] || 0, pct = n ? Math.round(v / n * 100) : 0;
     return `<li><span style="min-width:3.4em">${c}</span><span class="bar"><i style="width:${pct}%"></i></span><span class="num">${v}語</span></li>`;
   }).join("");
+  renderDaily();
   $("shelf").innerHTML = n
     ? save.shelf.map(w => `<span class="${w === newWord ? "new" : ""}">${w}</span>`).join("")
     : `<span class="hint">まだ空です。対局で言葉を置くと集まります。</span>`;
+}
+
+function renderDaily(){
+  const key = todayKey(), d = save.daily, done = d.todayDate === key;
+  const [, m, dd] = key.split("-").map(Number);
+  $("dailyInfo").textContent = `今日のお題（${m}月${dd}日）: 開始語は「${dailyStarter(key)}」、相手はふつう・持ち時間45秒。` +
+    (done ? `今日の記録は${d.todayWon ? "勝ち" : "負け"}・連鎖${d.todayChain}語・${d.todayScore}点で確定済み（再挑戦は練習扱い）。`
+          : "1日1回だけ記録され、毎日続けると連続日数が伸びます。");
+  $("dailyStreak").textContent = d.streak;
+  $("dailyToday").textContent = done ? `${d.todayWon ? "勝ち" : "負け"} ${d.todayChain}語` : "未挑戦";
 }
 
 /* 対局 */
@@ -311,7 +355,7 @@ function setNeed(kana){
 }
 function startTimer(){
   stopTimer();
-  if (save.relax) { $("stTime").textContent = "∞"; $("timerFill").style.width = "100%"; $("timerFill").className = ""; return; }
+  if (game.relax) { $("stTime").textContent = "∞"; $("timerFill").style.width = "100%"; $("timerFill").className = ""; return; }
   game.deadline = Date.now() + TURN_SEC * 1000;
   const tick = () => {
     const left = Math.max(0, Math.ceil((game.deadline - Date.now()) / 1000));
@@ -330,16 +374,23 @@ function setPlaying(on){
   $("hintBtn").disabled = !on; $("giveUpBtn").disabled = !on;
   $("stTurn").textContent = on ? "あなたの番です" : (game && game.over ? "対局終了" : "対局前です");
 }
-function newGame(){
+function newGame(mode){
   stopTimer();
-  game = { used: new Set(), chain: [], score: 0, need: "し", over: false, timerId: null, deadline: 0 };
-  const starters = WORDS.filter(w => optionsFrom(tailKana(w), new Set([w])).length >= 8);
-  const first = starters[Math.floor(Math.random() * starters.length)];
+  if (game && game.cpuTimer) clearTimeout(game.cpuTimer);
+  const daily = mode === "daily";
+  game = { used: new Set(), chain: [], score: 0, need: "し", over: false, timerId: null, deadline: 0,
+           cpuTimer: null, locked: false, mode: daily ? "daily" : "normal",
+           diff: daily ? "normal" : save.diff, relax: daily ? false : save.relax };
+  const starters = startersList();
+  const first = daily ? dailyStarter(todayKey())
+                      : starters[Math.floor(Math.random() * starters.length)];
   game.used.add(first);
   game.chain.push({ who: "cpu", word: first, pts: 0 });
   renderChain();
   setNeed(tailKana(first));
-  setMsg(`相手は「${first}」。「${game.need}」からどうぞ。`);
+  setMsg(daily
+    ? `今日のお題。相手は「${first}」。「${game.need}」からどうぞ。${save.daily.todayDate === todayKey() ? "（今日の記録は確定済みのため練習扱いです）" : ""}`
+    : `相手は「${first}」。「${game.need}」からどうぞ。`);
   setPlaying(true);
   startTimer();
   $("answer").value = ""; $("answer").focus();
@@ -348,15 +399,28 @@ function endGame(won, text){
   if (!game || game.over) return;
   game.over = true;
   stopTimer();
+  if (game.cpuTimer) { clearTimeout(game.cpuTimer); game.cpuTimer = null; }
+  game.locked = false;
   setPlaying(false);
   if (won) save.wins++;
+  const isBest = game.score > save.bestScore && game.score > 0;
   save.bestScore = Math.max(save.bestScore, game.score);
   save.bestChain = Math.max(save.bestChain, game.chain.length);
+  let dailyNote = "";
+  if (game.mode === "daily" && save.daily.todayDate !== todayKey()) {
+    const key = todayKey();
+    save.daily.streak = nextStreak(save.daily.last, save.daily.streak, key);
+    save.daily.last = key; save.daily.total++;
+    save.daily.todayDate = key; save.daily.todayWon = won;
+    save.daily.todayChain = game.chain.length; save.daily.todayScore = game.score;
+    dailyNote = ` 今日のお題を記録しました（連続${save.daily.streak}日）。`;
+  }
   persist(); renderRecord();
-  setMsg(`${text} 連鎖${game.chain.length}語・得点${game.score}。${game.score >= save.bestScore && game.score > 0 ? "自己ベストです。" : ""}`, won ? "good" : "err");
+  setMsg(`${text} 連鎖${game.chain.length}語・得点${game.score}。${isBest ? "自己ベストです。" : ""}${dailyNote}`, won ? "good" : "err");
 }
 function cpuTurn(){
-  const pick = cpuPick(game.need, game.used, save.diff);
+  game.locked = false; setPlaying(true);
+  const pick = cpuPick(game.need, game.used, game.diff);
   if (!pick) { endGame(true, "相手が言葉に詰まりました。あなたの勝ちです。"); return; }
   game.used.add(pick);
   game.chain.push({ who: "cpu", word: pick, pts: 0 });
@@ -368,7 +432,7 @@ function cpuTurn(){
 }
 $("answerForm").addEventListener("submit", ev => {
   ev.preventDefault();
-  if (!game || game.over) return;
+  if (!game || game.over || game.locked) return;
   const word = toHiragana($("answer").value);
   if (!/^[ぁ-んー]{2,24}$/.test(word)) { setMsg("ひらがな2文字以上で入力してください。", "err"); return; }
   if (headKana(word) !== game.need) { setMsg(`「${game.need}」から始まる言葉にしてください（いまは「${headKana(word)}」）。`, "err"); return; }
@@ -385,12 +449,16 @@ $("answerForm").addEventListener("submit", ev => {
   setNeed(tailKana(word));
   setMsg(isNew ? `「${word}」+${pts}点。棚に新しい言葉が加わりました。` : `「${word}」+${pts}点。`, "good");
   stopTimer();
-  setTimeout(() => { if (game && !game.over) cpuTurn(); }, 450);
+  game.locked = true;
+  $("answer").disabled = true; $("submitBtn").disabled = true; $("hintBtn").disabled = true;
+  const g = game;
+  game.cpuTimer = setTimeout(() => { if (game === g && !g.over) cpuTurn(); }, 450);
 });
-$("newGame").addEventListener("click", newGame);
+$("newGame").addEventListener("click", () => newGame("normal"));
+$("dailyBtn").addEventListener("click", () => newGame("daily"));
 $("giveUpBtn").addEventListener("click", () => endGame(false, "参りました、で対局を終えました。"));
 $("hintBtn").addEventListener("click", () => {
-  if (!game || game.over) return;
+  if (!game || game.over || game.locked) return;
   const cands = optionsFrom(game.need, game.used);
   if (!cands.length) { setMsg("道場の辞書には候補がありません。辞書にない言葉で切り抜けてください。", "err"); return; }
   const w = cands[Math.floor(Math.random() * cands.length)];
@@ -422,7 +490,8 @@ $("relax").addEventListener("change", e => {
 });
 $("resetBtn").addEventListener("click", () => {
   if (!confirm("語彙の棚と記録をすべて消しますか？")) return;
-  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax };
+  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax,
+           daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } };
   persist(); renderRecord(); toast("記録を消しました");
 });
 renderRecord();
