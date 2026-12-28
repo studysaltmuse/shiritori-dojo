@@ -150,7 +150,7 @@ footer a{color:var(--ai)}
     <button type="button" id="giveUpBtn" disabled>参りました</button>
     <button type="button" id="copyBtn">対局をコピー</button>
   </div>
-  <p class="hint">ルール: 前の言葉の最後の音から始める／同じ言葉は一度だけ／小さい「ゃ・ゅ・ょ・っ」は大きい音として扱います／長音「ー」は前の母音でつなぎます。道場の辞書にない言葉も置けます（棚では「その他」）。</p>
+  <p class="hint">ルール: 前の言葉の最後の音から始める／同じ言葉は一度だけ／小さい「ゃ・ゅ・ょ・っ」は大きい音として扱います／長音「ー」は前の母音でつなぎます。道場の辞書にない言葉も置けます（棚では「その他」）。対局は自動で保存され、再読み込みしても残り時間ごと再開します。強さ・のんびり設定は次の対局から効きます。</p>
 </section>
 
 <aside class="panel" aria-labelledby="record-h">
@@ -267,6 +267,31 @@ function nextStreak(lastKey, streak, key){
   return lastKey === shiftKey(key, -1) ? streak + 1 : 1;
 }
 
+/* 対局の途中保存: 壊れた保存は丸ごと捨て、盤面から導ける値は導き直す */
+function sanitizeGame(raw){
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.chain) || !raw.chain.length || raw.chain.length > 600) return null;
+  const chain = [], seen = new Set();
+  for (let i = 0; i < raw.chain.length; i++) {
+    const e = raw.chain[i];
+    if (!e || typeof e !== "object") return null;
+    const who = i % 2 === 0 ? "cpu" : "you";
+    if (e.who !== who || typeof e.word !== "string" || !/^[ぁ-んー]{2,24}$/.test(e.word) || seen.has(e.word)) return null;
+    if (i > 0 && headKana(e.word) !== tailKana(chain[i-1].word)) return null;
+    seen.add(e.word);
+    chain.push({ who, word: e.word, pts: who === "you" && Number.isFinite(e.pts) ? Math.min(999, Math.max(0, Math.floor(e.pts))) : 0 });
+  }
+  const locked = raw.locked === true;
+  if (locked !== (chain.length % 2 === 0)) return null; // 自分の手の直後だけ相手待ち
+  const need = tailKana(chain[chain.length-1].word);
+  if (need === "ん") return null; // 終わっているはずの盤面
+  const mode = raw.mode === "daily" ? "daily" : "normal";
+  const hinted = Array.isArray(raw.hinted)
+    ? [...new Set(raw.hinted.filter(w => typeof w === "string" && /^[ぁ-んー]{2,24}$/.test(w)))].slice(0, 60) : [];
+  return { chain, score: Number.isFinite(raw.score) ? Math.min(999999, Math.max(0, Math.floor(raw.score))) : 0,
+    mode, diff: mode === "daily" ? "normal" : (["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal"),
+    relax: mode === "daily" ? false : raw.relax === true, locked, hinted,
+    remaining: Number.isFinite(raw.remaining) ? Math.min(45, Math.max(1, Math.ceil(raw.remaining))) : 45 };
+}
 const $ = id => document.getElementById(id);
 const KEY = "shiritori-dojo-v1";
 let save = load();
@@ -282,14 +307,22 @@ function load(){
       todayDate: dateOk(d.todayDate), todayWon: d.todayWon === true ? true : d.todayWon === false ? false : null,
       todayChain: num(d.todayChain), todayScore: num(d.todayScore) };
     return { shelf, bestScore: num(raw.bestScore), bestChain: num(raw.bestChain), wins: num(raw.wins),
-             diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true, daily };
-  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false,
+             diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true, daily,
+             game: sanitizeGame(raw.game) };
+  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false, game: null,
              daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } }; }
 }
 function persist(){
   try { localStorage.setItem(KEY, JSON.stringify(save)); }
   catch { toast("記録を保存できませんでした（容量不足かもしれません）"); }
 }
+function snapshotGame(){
+  if (!game || game.over) { save.game = null; return; }
+  save.game = { chain: game.chain, score: game.score, mode: game.mode, diff: game.diff,
+    relax: game.relax, locked: game.locked, hinted: game.hinted,
+    remaining: game.relax ? 45 : Math.max(1, Math.ceil((game.deadline - Date.now()) / 1000) || game.remaining || 45) };
+}
+function persistGame(){ snapshotGame(); persist(); }
 let toastTimer;
 function toast(text){
   const t = $("toast"); t.textContent = text; t.classList.add("show");
@@ -356,9 +389,12 @@ function setNeed(kana){
 function startTimer(){
   stopTimer();
   if (game.relax) { $("stTime").textContent = "∞"; $("timerFill").style.width = "100%"; $("timerFill").className = ""; return; }
-  game.deadline = Date.now() + TURN_SEC * 1000;
+  game.deadline = Date.now() + (game.remaining || TURN_SEC) * 1000;
+  let lastLeft = -1;
   const tick = () => {
     const left = Math.max(0, Math.ceil((game.deadline - Date.now()) / 1000));
+    game.remaining = left;
+    if (left !== lastLeft && left > 0) { lastLeft = left; persistGame(); }
     $("stTime").textContent = left;
     const fill = $("timerFill");
     fill.style.width = (left / TURN_SEC * 100) + "%";
@@ -375,11 +411,19 @@ function setPlaying(on){
   $("stTurn").textContent = on ? "あなたの番です" : (game && game.over ? "対局終了" : "対局前です");
 }
 function newGame(mode){
+  if (game && !game.over) {
+    if (mode === "daily" && game.mode === "daily") { toast("今日のお題は対局中です。そのまま続けてください"); $("answer").focus(); return; }
+    const dailyUnrecorded = game.mode === "daily" && save.daily.todayDate !== todayKey();
+    if (!confirm(dailyUnrecorded
+      ? "今日のお題の対局中です。やめると今日の記録は負けとして確定します。やめますか？"
+      : "対局中です。この対局をやめて新しく始めますか？")) return;
+    if (dailyUnrecorded) { endGame(false, "今日のお題を途中でやめました。"); }
+  }
   stopTimer();
   if (game && game.cpuTimer) clearTimeout(game.cpuTimer);
   const daily = mode === "daily";
   game = { used: new Set(), chain: [], score: 0, need: "し", over: false, timerId: null, deadline: 0,
-           cpuTimer: null, locked: false, mode: daily ? "daily" : "normal",
+           cpuTimer: null, locked: false, hinted: [], remaining: TURN_SEC, mode: daily ? "daily" : "normal",
            diff: daily ? "normal" : save.diff, relax: daily ? false : save.relax };
   const starters = startersList();
   const first = daily ? dailyStarter(todayKey())
@@ -393,6 +437,7 @@ function newGame(mode){
     : `相手は「${first}」。「${game.need}」からどうぞ。`);
   setPlaying(true);
   startTimer();
+  persistGame();
   $("answer").value = ""; $("answer").focus();
 }
 function endGame(won, text){
@@ -415,11 +460,12 @@ function endGame(won, text){
     save.daily.todayChain = game.chain.length; save.daily.todayScore = game.score;
     dailyNote = ` 今日のお題を記録しました（連続${save.daily.streak}日）。`;
   }
+  save.game = null;
   persist(); renderRecord();
   setMsg(`${text} 連鎖${game.chain.length}語・得点${game.score}。${isBest ? "自己ベストです。" : ""}${dailyNote}`, won ? "good" : "err");
 }
 function cpuTurn(){
-  game.locked = false; setPlaying(true);
+  game.locked = false; game.hinted = []; game.remaining = TURN_SEC; setPlaying(true);
   const pick = cpuPick(game.need, game.used, game.diff);
   if (!pick) { endGame(true, "相手が言葉に詰まりました。あなたの勝ちです。"); return; }
   game.used.add(pick);
@@ -427,7 +473,7 @@ function cpuTurn(){
   renderChain();
   setNeed(tailKana(pick));
   setMsg(`相手は「${pick}」。次は「${game.need}」から。`);
-  startTimer();
+  startTimer(); persistGame();
   $("answer").focus();
 }
 $("answerForm").addEventListener("submit", ev => {
@@ -449,7 +495,7 @@ $("answerForm").addEventListener("submit", ev => {
   setNeed(tailKana(word));
   setMsg(isNew ? `「${word}」+${pts}点。棚に新しい言葉が加わりました。` : `「${word}」+${pts}点。`, "good");
   stopTimer();
-  game.locked = true;
+  game.locked = true; persistGame();
   $("answer").disabled = true; $("submitBtn").disabled = true; $("hintBtn").disabled = true;
   const g = game;
   game.cpuTimer = setTimeout(() => { if (game === g && !g.over) cpuTurn(); }, 450);
@@ -459,11 +505,14 @@ $("dailyBtn").addEventListener("click", () => newGame("daily"));
 $("giveUpBtn").addEventListener("click", () => endGame(false, "参りました、で対局を終えました。"));
 $("hintBtn").addEventListener("click", () => {
   if (!game || game.over || game.locked) return;
-  const cands = optionsFrom(game.need, game.used);
-  if (!cands.length) { setMsg("道場の辞書には候補がありません。辞書にない言葉で切り抜けてください。", "err"); return; }
+  const cands = optionsFrom(game.need, game.used).filter(w => !game.hinted.includes(w));
+  if (!cands.length) { setMsg(game.hinted.length
+    ? "この音のヒントは出し切りました。辞書にない言葉でも置けます。"
+    : "道場の辞書には候補がありません。辞書にない言葉で切り抜けてください。", "err"); return; }
   const w = cands[Math.floor(Math.random() * cands.length)];
+  game.hinted.push(w);
   game.score = Math.max(0, game.score - 30);
-  renderChain();
+  renderChain(); persistGame();
   setMsg(`ヒント: たとえば「${w}」（-30点）。そのまま使っても、別の言葉でも構いません。`);
   $("answer").focus();
 });
@@ -480,21 +529,45 @@ for (const btn of document.querySelectorAll("[data-diff]")) {
   btn.addEventListener("click", () => {
     save.diff = btn.dataset.diff; persist();
     for (const b of document.querySelectorAll("[data-diff]")) b.setAttribute("aria-pressed", String(b === btn));
-    toast(`相手の強さを「${btn.textContent}」にしました（次の相手の手から）`);
+    toast(game && !game.over
+      ? `相手の強さは次の対局から「${btn.textContent}」になります（対局中は変えません）`
+      : `相手の強さを「${btn.textContent}」にしました`);
   });
 }
 $("relax").checked = save.relax;
 $("relax").addEventListener("change", e => {
   save.relax = e.target.checked; persist();
-  if (game && !game.over) startTimer();
+  if (game && !game.over) toast(game.mode === "daily"
+    ? "今日のお題は持ち時間45秒で固定です（のんびりは次の通常対局から）"
+    : "のんびり設定は次の対局から効きます（対局中の持ち時間は変えません）");
 });
 $("resetBtn").addEventListener("click", () => {
   if (!confirm("語彙の棚と記録をすべて消しますか？")) return;
-  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax,
+  if (game && !game.over) { stopTimer(); if (game.cpuTimer) clearTimeout(game.cpuTimer); game.over = true; setPlaying(false); }
+  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax, game: null,
            daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } };
   persist(); renderRecord(); toast("記録を消しました");
 });
 renderRecord();
+if (save.game) {
+  const g = save.game;
+  game = { used: new Set(g.chain.map(e => e.word)), chain: g.chain, score: g.score,
+    need: tailKana(g.chain[g.chain.length-1].word), over: false, timerId: null, deadline: 0,
+    cpuTimer: null, locked: g.locked, hinted: g.hinted, remaining: g.remaining,
+    mode: g.mode, diff: g.diff, relax: g.relax };
+  renderChain(); setNeed(game.need);
+  if (game.locked) {
+    setPlaying(false);
+    $("answer").disabled = true; $("submitBtn").disabled = true; $("hintBtn").disabled = true;
+    $("stTurn").textContent = "相手の番です";
+    setMsg("前回の対局を再開しました。相手の番です。");
+    const gg = game;
+    game.cpuTimer = setTimeout(() => { if (game === gg && !gg.over) cpuTurn(); }, 600);
+  } else {
+    setPlaying(true); startTimer();
+    setMsg(`前回の対局を再開しました。次は「${game.need}」から${game.relax ? "" : `（残り${game.remaining}秒）`}。`);
+  }
+}
 </script>
 <script src="https://studysaltmuse.github.io/rating.js" defer></script>
 </body>
