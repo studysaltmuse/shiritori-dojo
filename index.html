@@ -20,7 +20,7 @@ body{margin:0;background:var(--paper);color:var(--ink);
   background-image:radial-gradient(rgba(120,95,40,.07) 1px,transparent 1px);background-size:22px 22px}
 h1,h2,.serif{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
 button,input{font:inherit}
-button{min-height:44px;cursor:pointer;border-radius:12px;border:1px solid var(--line);
+button{min-height:48px;cursor:pointer;border-radius:12px;border:1px solid var(--line);
   background:var(--surface);color:var(--ink);padding:8px 16px;touch-action:manipulation;
   transition:background-color .15s ease,transform .1s ease}
 button:hover{background:var(--paper2)}
@@ -91,6 +91,19 @@ form input:focus{border-color:var(--ai);outline:none;box-shadow:0 0 0 3px var(--
 .shelf{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow-y:auto}
 .shelf span{background:#fff;border:1px solid var(--line);border-radius:99px;padding:2px 11px;font-size:14px}
 .shelf span.new{border-color:var(--shu);color:var(--shu-dark);font-weight:700}
+.shelf-tools{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.shelf-tools input{min-height:48px;font-size:16px;padding:8px 12px;border:2px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);width:100%}
+.shelf-tools input:focus{border-color:var(--ai);outline:none;box-shadow:0 0 0 3px var(--ai-soft)}
+.kana-index{display:flex;flex-wrap:wrap;gap:6px}
+.kana-index button{min-height:48px;min-width:48px;padding:6px 10px;border-radius:12px;font-variant-numeric:tabular-nums}
+.kana-index button[aria-pressed="true"]{background:var(--ai);border-color:var(--ai);color:#fff;font-weight:700}
+.kana-index .cnt{font-size:11px;opacity:.85;margin-left:2px}
+.weak{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.weak li{display:flex;align-items:center;gap:8px}
+.weak .k{width:1.6em;text-align:center;font-weight:700;color:var(--shu-dark)}
+.weak .bar{flex:1;height:8px;background:var(--paper2);border-radius:99px;overflow:hidden}
+.weak .bar i{display:block;height:100%;background:var(--shu)}
+.weak .num{font-variant-numeric:tabular-nums;color:var(--muted);min-width:5.5em;text-align:right}
 footer{margin-top:26px;color:var(--muted);font-size:13px;text-align:center}
 footer a{color:var(--ai)}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:var(--ink);color:#fff;
@@ -170,9 +183,17 @@ footer a{color:var(--ai)}
   </div>
   <h2 class="serif" style="font-size:16px">棚の内訳</h2>
   <ul class="cats" id="cats"></ul>
+  <h2 class="serif" style="font-size:16px">苦手な音</h2>
+  <ul class="weak" id="weak"></ul>
   <h2 class="serif" style="font-size:16px">語彙の棚 <span class="hint">（あなたが置いた言葉）</span></h2>
+  <div class="shelf-tools">
+    <label class="hint" for="shelfSearch">棚を検索（ひらがな・カタカナ）</label>
+    <input id="shelfSearch" type="search" autocomplete="off" placeholder="例：さくら">
+    <div class="kana-index" id="kanaIndex" role="group" aria-label="頭の音で絞り込む"></div>
+    <p class="hint" id="shelfInfo" style="margin:0" aria-live="polite"></p>
+  </div>
   <div class="shelf" id="shelf"></div>
-  <div class="row"><button type="button" id="resetBtn">記録を消す</button></div>
+  <div class="row"><button type="button" id="resetBtn">記録を消す</button><button type="button" id="undoResetBtn" hidden>消した記録を戻す</button></div>
 </aside>
 </div>
 
@@ -210,6 +231,32 @@ function tailKana(word){
     return VOWEL[prev] || prev;
   }
   return normKana(last);
+}
+const GOJUON = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ";
+function kanaOrder(k){ const i = GOJUON.indexOf(k); return i < 0 ? 999 : i; }
+function shelfHeads(shelf){
+  const counts = new Map();
+  for (const w of shelf) { const h = headKana(w); counts.set(h, (counts.get(h) || 0) + 1); }
+  return [...counts.entries()].sort((a,b) => kanaOrder(a[0]) - kanaOrder(b[0]));
+}
+function filterShelf(shelf, query, kana){
+  const q = toHiragana(String(query || ""));
+  return shelf.filter(w => (!kana || headKana(w) === kana) && (!q || w.includes(q)))
+    .slice().sort((a,b) => kanaOrder(headKana(a)) - kanaOrder(headKana(b)) || a.localeCompare(b, "ja"));
+}
+function sanitizeTrouble(raw){
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k,v] of Object.entries(raw)) {
+    if (/^[ぁ-ん]$/.test(k) && Number.isFinite(v) && v > 0) out[normKana(k)] = Math.min(999, (out[normKana(k)] || 0) + Math.floor(v));
+  }
+  return out;
+}
+function weakSounds(trouble, shelf){
+  const shelfCount = new Map(shelfHeads(shelf));
+  return Object.entries(trouble || {}).filter(([,v]) => v > 0)
+    .sort((a,b) => b[1] - a[1] || kanaOrder(a[0]) - kanaOrder(b[0]))
+    .slice(0,5).map(([kana,count]) => ({ kana, count, shelf: shelfCount.get(kana) || 0 }));
 }
 function toHiragana(s){
   return s.trim().replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
@@ -306,15 +353,20 @@ function load(){
     const daily = { last: dateOk(d.last), streak: num(d.streak), total: num(d.total),
       todayDate: dateOk(d.todayDate), todayWon: d.todayWon === true ? true : d.todayWon === false ? false : null,
       todayChain: num(d.todayChain), todayScore: num(d.todayScore) };
-    return { shelf, bestScore: num(raw.bestScore), bestChain: num(raw.bestChain), wins: num(raw.wins),
+    return { shelf, trouble: sanitizeTrouble(raw.trouble), bestScore: num(raw.bestScore), bestChain: num(raw.bestChain), wins: num(raw.wins),
              diff: ["easy","normal","hard"].includes(raw.diff) ? raw.diff : "normal", relax: raw.relax === true, daily,
              game: sanitizeGame(raw.game) };
-  } catch { return { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false, game: null,
+  } catch { return { shelf: [], trouble: {}, bestScore: 0, bestChain: 0, wins: 0, diff: "normal", relax: false, game: null,
              daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } }; }
 }
-function persist(){
-  try { localStorage.setItem(KEY, JSON.stringify(save)); }
-  catch { toast("記録を保存できませんでした（容量不足かもしれません）"); }
+function persist(quiet){
+  try { localStorage.setItem(KEY, JSON.stringify(save)); return true; }
+  catch { if (!quiet) toast("記録を保存できませんでした（容量不足かもしれません）"); return false; }
+}
+function bumpTrouble(kana, delta){
+  if (!kana || kana === "ん") return;
+  const next = Math.max(0, Math.min(999, (save.trouble[kana] || 0) + delta));
+  if (next) save.trouble[kana] = next; else delete save.trouble[kana];
 }
 function snapshotGame(){
   if (!game || game.over) { save.game = null; return; }
@@ -322,13 +374,14 @@ function snapshotGame(){
     relax: game.relax, locked: game.locked, hinted: game.hinted,
     remaining: game.relax ? 45 : Math.max(1, Math.ceil((game.deadline - Date.now()) / 1000) || game.remaining || 45) };
 }
-function persistGame(){ snapshotGame(); persist(); }
+function persistGame(quiet){ snapshotGame(); return persist(quiet); }
 let toastTimer;
 function toast(text){
   const t = $("toast"); t.textContent = text; t.classList.add("show");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
+let shelfFilterKana = "";
 const RANKS = [[0,"門","門下生"],[10,"集","言葉集め"],[25,"棚","語彙の棚持ち"],[50,"匠","言葉の匠"],[100,"師","しりとり師範"],[180,"殿","殿堂入り"]];
 function renderRecord(newWord){
   const n = save.shelf.length;
@@ -348,9 +401,22 @@ function renderRecord(newWord){
     return `<li><span style="min-width:3.4em">${c}</span><span class="bar"><i style="width:${pct}%"></i></span><span class="num">${v}語</span></li>`;
   }).join("");
   renderDaily();
-  $("shelf").innerHTML = n
-    ? save.shelf.map(w => `<span class="${w === newWord ? "new" : ""}">${w}</span>`).join("")
-    : `<span class="hint">まだ空です。対局で言葉を置くと集まります。</span>`;
+  const weak = weakSounds(save.trouble, save.shelf);
+  const maxWeak = weak.length ? weak[0].count : 1;
+  $("weak").innerHTML = weak.length
+    ? weak.map(w => `<li><span class="k">${w.kana}</span><span class="bar"><i style="width:${Math.round(w.count/maxWeak*100)}%"></i></span><span class="num">つまずき${w.count}・棚${w.shelf}語</span></li>`).join("")
+    : `<li class="hint">まだありません。ヒントを使ったり、その音で詰まったりすると記録され、ヒントなしで置けると減ります。</li>`;
+  if (shelfFilterKana && !save.shelf.some(w => headKana(w) === shelfFilterKana)) shelfFilterKana = "";
+  $("kanaIndex").innerHTML =
+    `<button type="button" data-kana="" aria-pressed="${shelfFilterKana === ""}">すべて<span class="cnt">${n}</span></button>` +
+    shelfHeads(save.shelf).map(([k,c]) => `<button type="button" data-kana="${k}" aria-pressed="${shelfFilterKana === k}">${k}<span class="cnt">${c}</span></button>`).join("");
+  const shown = filterShelf(save.shelf, $("shelfSearch").value, shelfFilterKana);
+  $("shelfInfo").textContent = n ? `${shown.length} / ${n} 語を表示（頭の音順）` : "";
+  $("shelf").innerHTML = !n
+    ? `<span class="hint">まだ空です。対局で言葉を置くと集まります。</span>`
+    : shown.length
+      ? shown.map(w => `<span class="${w === newWord ? "new" : ""}">${w}</span>`).join("")
+      : `<span class="hint">その条件の言葉は棚にありません。検索や音の絞り込みを外してください。</span>`;
 }
 
 function renderDaily(){
@@ -394,12 +460,12 @@ function startTimer(){
   const tick = () => {
     const left = Math.max(0, Math.ceil((game.deadline - Date.now()) / 1000));
     game.remaining = left;
-    if (left !== lastLeft && left > 0) { lastLeft = left; persistGame(); }
+    if (left !== lastLeft && left > 0) { lastLeft = left; persistGame(true); }
     $("stTime").textContent = left;
     const fill = $("timerFill");
     fill.style.width = (left / TURN_SEC * 100) + "%";
     fill.className = left <= 10 ? "low" : "";
-    if (left <= 0) { endGame(false, "時間切れです。相手の勝ち。"); }
+    if (left <= 0) { endGame(false, "時間切れです。相手の勝ち。", game.need); }
   };
   tick();
   game.timerId = setInterval(tick, 250);
@@ -440,8 +506,9 @@ function newGame(mode){
   persistGame();
   $("answer").value = ""; $("answer").focus();
 }
-function endGame(won, text){
+function endGame(won, text, troubleKana){
   if (!game || game.over) return;
+  if (troubleKana) bumpTrouble(troubleKana, 1);
   game.over = true;
   stopTimer();
   if (game.cpuTimer) { clearTimeout(game.cpuTimer); game.cpuTimer = null; }
@@ -488,7 +555,13 @@ $("answerForm").addEventListener("submit", ev => {
   game.score += pts;
   game.chain.push({ who: "you", word, pts });
   const isNew = !save.shelf.includes(word);
-  if (isNew) { save.shelf.push(word); persist(); }
+  const prevTrouble = save.trouble[game.need] || 0;
+  if (isNew) save.shelf.push(word);
+  if (!game.hinted.length) bumpTrouble(game.need, -1);
+  if ((isNew || prevTrouble !== (save.trouble[game.need] || 0)) && !persist()) {
+    if (isNew) save.shelf.pop();
+    if (prevTrouble) save.trouble[game.need] = prevTrouble; else delete save.trouble[game.need];
+  }
   renderChain(); renderRecord(isNew ? word : null);
   $("answer").value = "";
   if (tailKana(word) === "ん") { endGame(false, `「${word}」は「ん」で終わりました。`); return; }
@@ -502,7 +575,7 @@ $("answerForm").addEventListener("submit", ev => {
 });
 $("newGame").addEventListener("click", () => newGame("normal"));
 $("dailyBtn").addEventListener("click", () => newGame("daily"));
-$("giveUpBtn").addEventListener("click", () => endGame(false, "参りました、で対局を終えました。"));
+$("giveUpBtn").addEventListener("click", () => { if (game && !game.over && !game.locked) endGame(false, "参りました、で対局を終えました。", game.need); });
 $("hintBtn").addEventListener("click", () => {
   if (!game || game.over || game.locked) return;
   const cands = optionsFrom(game.need, game.used).filter(w => !game.hinted.includes(w));
@@ -510,9 +583,11 @@ $("hintBtn").addEventListener("click", () => {
     ? "この音のヒントは出し切りました。辞書にない言葉でも置けます。"
     : "道場の辞書には候補がありません。辞書にない言葉で切り抜けてください。", "err"); return; }
   const w = cands[Math.floor(Math.random() * cands.length)];
+  const firstHint = !game.hinted.length;
+  if (firstHint) bumpTrouble(game.need, 1);
   game.hinted.push(w);
   game.score = Math.max(0, game.score - 30);
-  renderChain(); persistGame();
+  renderChain(); if (!persistGame()) { if (firstHint) bumpTrouble(game.need, -1); renderRecord(); }
   setMsg(`ヒント: たとえば「${w}」（-30点）。そのまま使っても、別の言葉でも構いません。`);
   $("answer").focus();
 });
@@ -541,12 +616,37 @@ $("relax").addEventListener("change", e => {
     ? "今日のお題は持ち時間45秒で固定です（のんびりは次の通常対局から）"
     : "のんびり設定は次の対局から効きます（対局中の持ち時間は変えません）");
 });
+let resetArmed = false, resetBackup = null;
+$("shelfSearch").addEventListener("input", () => renderRecord());
+$("kanaIndex").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-kana]"); if (!btn) return;
+  shelfFilterKana = btn.dataset.kana; renderRecord();
+  const again = document.querySelector(`#kanaIndex button[data-kana="${shelfFilterKana}"]`);
+  if (again) again.focus();
+});
 $("resetBtn").addEventListener("click", () => {
-  if (!confirm("語彙の棚と記録をすべて消しますか？")) return;
+  if (!resetArmed) {
+    resetArmed = true; $("resetBtn").textContent = "本当に消す（もう一度押す）";
+    setTimeout(() => { resetArmed = false; $("resetBtn").textContent = "記録を消す"; }, 4000);
+    return;
+  }
+  resetArmed = false; $("resetBtn").textContent = "記録を消す";
   if (game && !game.over) { stopTimer(); if (game.cpuTimer) clearTimeout(game.cpuTimer); game.over = true; setPlaying(false); }
-  save = { shelf: [], bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax, game: null,
+  resetBackup = JSON.parse(JSON.stringify(save));
+  save = { shelf: [], trouble: {}, bestScore: 0, bestChain: 0, wins: 0, diff: save.diff, relax: save.relax, game: null,
            daily: { last:"", streak:0, total:0, todayDate:"", todayWon:null, todayChain:0, todayScore:0 } };
-  persist(); renderRecord(); toast("記録を消しました");
+  shelfFilterKana = ""; $("shelfSearch").value = "";
+  if (!persist()) { save = resetBackup; resetBackup = null; renderRecord(); return; }
+  $("undoResetBtn").hidden = false;
+  renderRecord(); toast("記録を消しました（この画面を開いている間は戻せます）");
+});
+$("undoResetBtn").addEventListener("click", () => {
+  if (!resetBackup) return;
+  const backup = resetBackup;
+  save = backup;
+  if (!persist()) { renderRecord(); return; }
+  resetBackup = null; $("undoResetBtn").hidden = true;
+  renderRecord(); toast("消した記録を戻しました");
 });
 renderRecord();
 if (save.game) {
